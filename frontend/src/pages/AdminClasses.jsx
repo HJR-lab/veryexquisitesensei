@@ -1052,22 +1052,10 @@ export default function AdminClasses() {
     const cols        = isMobile ? 2 : 3;
     const rightBorder = (i + 1) % cols !== 0 ? `1px solid ${RULE}` : 'none';
 
-    const allMembers = [];
-    const seenIds = new Set();
-    hb.classes.forEach(cls => {
-      (classMembers[cls.id] || []).forEach(m => {
-        if (!seenIds.has(m.studentId)) {
-          seenIds.add(m.studentId);
-          // Filter out completed students (all credits used)
-          if (m.creditsAllocated != null && m.creditsUsed >= m.creditsAllocated) return;
-          allMembers.push(m);
-        }
-      });
-    });
-
-    // Use filtered active member count if loaded, otherwise backend total
-    const membersLoaded = hb.classes.some(cls => classMembers[cls.id]);
-    const count       = membersLoaded ? allMembers.length : hb.enrolled;
+    // Current roster from the server: students whose HB enrollment for this
+    // class is still active. Finished (4/4, 8/8 completed) students drop off.
+    const allMembers  = hb.course?.hbRoster || [];
+    const count       = hb.course?.hbRoster ? allMembers.length : hb.enrolled;
     const atCap       = count >= hb.capacity;
     const nearCap     = count >= hb.capacity - 2 && !atCap;
     const fillColor   = atCap ? '#D93025' : nearCap ? '#E6A817' : '#888';
@@ -1076,7 +1064,7 @@ export default function AdminClasses() {
     return (
       <div key={hb.id} style={{ borderBottom: `1px solid ${RULE}`, borderRight: rightBorder }}>
         <div
-          onClick={() => { if (isExpanded) { setExpandedHBCard(null); } else { setExpandedHBCard(hb.id); hb.classes.forEach(cls => loadClassMembers(cls)); } }}
+          onClick={() => { if (isExpanded) { setExpandedHBCard(null); } else { setExpandedHBCard(hb.id); } }}
           style={{ borderLeft: `3px solid ${borderColor}`, backgroundColor: isExpanded ? ALT : '#FFFFFF', padding: '12px 12px 12px 11px', cursor: 'pointer', transition: 'background-color 0.1s' }}
           onMouseEnter={e => { e.currentTarget.style.backgroundColor = ALT; }}
           onMouseLeave={e => { e.currentTarget.style.backgroundColor = isExpanded ? ALT : '#FFFFFF'; }}

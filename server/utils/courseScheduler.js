@@ -171,6 +171,17 @@ function parseCourseInfo(title, variantTitle, orderDate) {
 }
 
 /**
+ * "NO CLASS" weeks for an enrollment, re-read from its stored variant title.
+ * The course start date is the reference, so the years match the course.
+ */
+function storedExcludeDates(enrollment) {
+  const variantTitle = enrollment.course_variant_title || '';
+  if (!/NO\s*CLASS/i.test(`${enrollment.course_title || ''} ${variantTitle}`)) return [];
+  const ref = enrollment.course_start_date ? `${String(enrollment.course_start_date).slice(0, 10)}T00:00:00+08:00` : undefined;
+  return parseCourseInfo(enrollment.course_title || '', variantTitle, ref).excludeDates || [];
+}
+
+/**
  * Get the day of week number (0 = Sunday, 1 = Monday, etc.)
  * @param {string} dayName - Day name (e.g., "MONDAY", "TUESDAY")
  * @returns {number} Day of week number
@@ -428,6 +439,7 @@ function createClassInstances(courseInfo, options = {}) {
 
 module.exports = {
   parseCourseInfo,
+  storedExcludeDates,
   generateClassDates,
   generateCohortId,
   generateCourseIdentifier,

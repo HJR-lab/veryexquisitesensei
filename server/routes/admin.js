@@ -2,6 +2,7 @@ const supabaseDb = require('../utils/supabaseDb');
 const { generateICS, generateMultipleICS } = require('../utils/calendarGenerator');
 const courseConfig = require('../utils/courseConfig');
 const { getPackageProgress } = require('../utils/packageProgress');
+const { buildHbRosters } = require('../utils/hbRoster');
 const { isGlazingClass, setClassGlazing, resolveGlazingConsumption,
         spendGlazingEntitlement } = require('../utils/glazing');
 const { initialRoomCapacity } = require('../config/capacity');
@@ -3779,6 +3780,24 @@ app.get('/api/admin/classes', authenticateToken, requireAdmin, asyncHandler(asyn
     });
     course.totalEnrollment = uniqueStudents.size;
   });
+
+  // HB classes are ongoing: count only students whose HB enrollment is still
+  // active, not everyone who ever booked (see utils/hbRoster.js).
+  const hbIdentifiers = courses.map(c => c.identifier).filter(id => /^HB/i.test(id || ''));
+  if (hbIdentifiers.length > 0) {
+    const { data: hbEnrollments, error: hbError } = await supabaseDb.supabase
+      .from('course_enrollments')
+      .select('student_id, course_identifier, status, class_credits_allocated, class_credits_used, customers(first_name, last_name, email)')
+      .in('course_identifier', hbIdentifiers)
+      .eq('status', 'active');
+    if (hbError) throw hbError;
+    const rosters = buildHbRosters(hbEnrollments);
+    courses.forEach(course => {
+      if (!/^HB/i.test(course.identifier || '')) return;
+      course.hbRoster = rosters[course.identifier] || [];
+      course.totalEnrollment = course.hbRoster.length;
+    });
+  }
 
   // Return all courses (client handles active/past filtering)
   const filteredCourses = courses;

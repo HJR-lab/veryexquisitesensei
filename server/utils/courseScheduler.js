@@ -111,6 +111,21 @@ function parseCourseInfo(title, variantTitle, orderDate) {
       // with "4 Aug - 8 Sep" means Aug 2025, not the current year
       let startYear = refYear;
 
+      // Variant titles carry no year, so a course in the NEXT calendar year
+      // bought ahead of time — e.g. "16 Jan—6 Mar" ordered on 23 Dec — would
+      // land in the order's year, months in the past. processCoursePurchase then
+      // skips it as an ended course and the paid order silently never becomes an
+      // enrollment (Lynn Sng #2856, Malcolm Applebe #2855, Dec 2026). Nobody buys
+      // a course that started half a year ago, so a start that far behind the
+      // order belongs to the following year.
+      const ROLL_FORWARD_DAYS = 183;
+      const candidateStart = new Date(
+        `${startYear}-${String(startMonth + 1).padStart(2, '0')}-${String(startDay).padStart(2, '0')}T00:00:00+08:00`
+      );
+      if (refDate - candidateStart > ROLL_FORWARD_DAYS * 86400000) {
+        startYear += 1;
+      }
+
       // Create date in GMT+8 (Singapore timezone)
       // Use UTC date to avoid timezone conversion issues
       const dateStr = `${startYear}-${String(startMonth + 1).padStart(2, '0')}-${String(startDay).padStart(2, '0')}`;

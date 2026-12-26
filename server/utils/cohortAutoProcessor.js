@@ -10,12 +10,18 @@ const inboxProcessor = require('./inboxProcessor');
 
 async function runVoucherSweep() {
   const { isConnected, searchEmails } = require('./gmailClient');
-  if (!(await isConnected())) {
-    console.log('[VoucherSweep] Gmail not connected, skipping.');
-    return [];
-  }
   const { runVoucherReplySweep } = require('./voucherRecipient');
-  return runVoucherReplySweep(supabase, searchEmails);
+  const { runVoucherDiscountSweep } = require('./voucherDiscount');
+  let replies = [];
+  if (await isConnected()) {
+    replies = await runVoucherReplySweep(supabase, searchEmails);
+  } else {
+    console.log('[VoucherSweep] Gmail not connected, skipping reply check.');
+  }
+  // Then make discount codes for vouchers that now have a recipient, and mark
+  // vouchers redeemed whose code has been used.
+  const discounts = await runVoucherDiscountSweep(supabase);
+  return { replies, discounts };
 }
 const { processCampaigns } = require('./campaignCron');
 const calendarSync = require('./calendarSync');

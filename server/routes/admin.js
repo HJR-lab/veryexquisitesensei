@@ -8025,6 +8025,12 @@ app.get('/api/admin/vouchers/stats', authenticateToken, requireAdmin, asyncHandl
   });
 }));
 
+// Does the app's Shopify token allow making voucher discount codes?
+app.get('/api/admin/vouchers/shopify-access', authenticateToken, requireAdmin, asyncHandler(async (req, res) => {
+  const { getShopifyAccessScopes } = require('../utils/voucherDiscount');
+  res.json(await getShopifyAccessScopes());
+}));
+
 // List all vouchers with purchaser/recipient info
 app.get('/api/admin/vouchers', authenticateToken, requireAdmin, asyncHandler(async (req, res) => {
   const { data, error } = await supabaseDb.supabase
@@ -8127,11 +8133,26 @@ app.post('/api/admin/vouchers/:id/assign-recipient', authenticateToken, requireA
   }
 
   const { assignVoucherRecipient } = require('../utils/voucherRecipient');
-  const { voucher, customer } = await assignVoucherRecipient(supabaseDb.supabase, {
+  let { voucher, customer } = await assignVoucherRecipient(supabaseDb.supabase, {
     voucherId: id, firstName: first_name, lastName: last_name, email, phone,
   });
 
-  res.json({ voucher, customer });
+  // Make the recipient's one-time course discount code straight away. If
+  // Shopify refuses (e.g. missing discount scopes), the twice-daily voucher
+  // job tries again; the recipient is saved either way.
+  let discount = null;
+  try {
+    const { createVoucherDiscount } = require('../utils/voucherDiscount');
+    discount = await createVoucherDiscount(supabaseDb.supabase, voucher);
+    if (discount.status === 'created') {
+      voucher = { ...voucher, discount_code: discount.code, shopify_discount_id: discount.discountId };
+    }
+  } catch (err) {
+    console.error(`[Voucher] Discount code for voucher ${id} failed:`, err.message);
+    discount = { status: 'failed', reason: err.message };
+  }
+
+  res.json({ voucher, customer, discount });
 }));
 
 // Get active WT courses (with future class dates) for voucher enrollment dropdown

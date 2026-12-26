@@ -1541,6 +1541,18 @@ async function processOrderWebhook(orderData) {
       }
     }
 
+    // A gift voucher's discount code used on this order: the voucher is spent,
+    // so it can't also be turned into an enrollment from the admin.
+    for (const dc of orderData.discount_codes || []) {
+      try {
+        const { markVoucherRedeemedByCode } = require('../utils/voucherDiscount');
+        const voucherId = await markVoucherRedeemedByCode(supabaseDb.supabase, dc.code, orderData.name || `#${orderData.order_number}`);
+        if (voucherId) console.log(`🎫 Voucher ${voucherId} redeemed with code ${dc.code} on ${orderData.name}`);
+      } catch (err) {
+        console.error(`[Voucher] Failed to mark code ${dc.code} redeemed:`, err.message);
+      }
+    }
+
     console.log(`✅ Order webhook processed: ${orderData.name || orderData.id}`);
 
   } catch (error) {

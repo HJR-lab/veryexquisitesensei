@@ -8,6 +8,7 @@
 
 const { supabase } = require('./supabaseDb');
 const { fetchUnreadEmails, isConnected } = require('./gmailClient');
+const { processVoucherReply } = require('./voucherRecipient');
 
 const CATEGORY_LINKS = {
   urgent_customer_reply: '/admin/inbox',
@@ -367,6 +368,24 @@ async function processNewEmails() {
         .maybeSingle();
       if (existing) continue;
 
+      // A gift buyer telling us who the voucher is for: put the voucher on the
+      // recipient's name now. The email is still triaged below so the studio
+      // can reply to the buyer and recipient.
+      let voucherResult = null;
+      try {
+        voucherResult = await processVoucherReply(supabase, {
+          fromEmail, fromName, ccEmails: email.ccEmails || [], subject, body: bodyFull,
+        });
+        if (voucherResult?.status === 'assigned') {
+          const c = voucherResult.customer;
+          console.log(`[InboxProcessor] Voucher ${voucherResult.voucherId} assigned to ${c.email} (customer ${c.id}, ${voucherResult.isNewCustomer ? 'new' : 'existing'})`);
+        } else if (voucherResult) {
+          console.log(`[InboxProcessor] Voucher ${voucherResult.voucherId} needs review: ${voucherResult.reason}`);
+        }
+      } catch (err) {
+        console.error(`[InboxProcessor] Voucher reply handling failed for ${msgId}:`, err.message);
+      }
+
       const studentContext = await getStudentContext(fromEmail);
       await new Promise(resolve => setTimeout(resolve, 1200));
       const triage = await classifyAndDraft(
@@ -377,6 +396,22 @@ async function processNewEmails() {
       const status = triage.draftReply ? 'draft_ready' : 'triaged';
       const now = new Date().toISOString();
       const actionHistory = [{ at: now, actor: 'ai', action: 'triaged_from_gmail', confidence: triage.confidence }];
+      if (voucherResult?.status === 'assigned') {
+        const c = voucherResult.customer;
+        actionHistory.push({
+          at: now,
+          actor: 'system',
+          action: 'voucher_recipient_assigned',
+          voucher_id: voucherResult.voucherId,
+          customer_id: c.id,
+          new_customer: voucherResult.isNewCustomer,
+        });
+        triage.summary = `Voucher #${voucherResult.voucherId} now on ${voucherResult.voucher.recipient_name || c.email}'s name (${voucherResult.isNewCustomer ? 'new' : 'existing'} student). ${triage.summary || ''}`.trim();
+      } else if (voucherResult?.status === 'needs_review') {
+        actionHistory.push({ at: now, actor: 'system', action: 'voucher_recipient_needs_review', voucher_id: voucherResult.voucherId, reason: voucherResult.reason });
+        triage.needsHumanReview = true;
+        triage.nextAction = `Assign voucher #${voucherResult.voucherId} by hand on the Vouchers page: ${voucherResult.reason}.`;
+      }
 
       const { error: insertError } = await supabase
         .from('inbox_messages')

@@ -8126,47 +8126,11 @@ app.post('/api/admin/vouchers/:id/assign-recipient', authenticateToken, requireA
     return res.status(400).json({ error: 'Email is required' });
   }
 
-  const normalizedEmail = email.toLowerCase().trim();
+  const { assignVoucherRecipient } = require('../utils/voucherRecipient');
+  const { voucher, customer } = await assignVoucherRecipient(supabaseDb.supabase, {
+    voucherId: id, firstName: first_name, lastName: last_name, email, phone,
+  });
 
-  // Look up or create customer
-  let { data: customer } = await supabaseDb.supabase
-    .from('customers')
-    .select('id')
-    .eq('email', normalizedEmail)
-    .single();
-
-  if (!customer) {
-    const { data: newCustomer, error: createErr } = await supabaseDb.supabase
-      .from('customers')
-      .insert({
-        first_name,
-        last_name,
-        email: normalizedEmail,
-        customer_type: 'student',
-        shopify_customer_id: `VOUCHER-${Date.now()}`,
-        updated_at: new Date().toISOString()
-      })
-      .select()
-      .single();
-
-    if (createErr) throw createErr;
-    customer = newCustomer;
-  }
-
-  // Update voucher with recipient info
-  const { data: voucher, error } = await supabaseDb.supabase
-    .from('vouchers')
-    .update({
-      recipient_customer_id: customer.id,
-      recipient_name: `${first_name} ${last_name}`.trim(),
-      recipient_email: normalizedEmail,
-      recipient_phone: phone || null
-    })
-    .eq('id', id)
-    .select()
-    .single();
-
-  if (error) throw error;
   res.json({ voucher, customer });
 }));
 

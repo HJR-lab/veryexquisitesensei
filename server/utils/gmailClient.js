@@ -178,6 +178,8 @@ async function fetchUnreadEmails(days = 7) {
       if (/no.?reply/i.test(fromEmail)) continue;
 
       const subject = getHeader('Subject');
+      const ccEmails = (getHeader('Cc').match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi) || [])
+        .map((e) => e.toLowerCase());
       const messageIdHeader = getHeader('Message-ID');
       const receivedAt = msg.internalDate ? new Date(parseInt(msg.internalDate, 10)).toISOString() : null;
       let body = extractPlainTextBody(msg.payload) || msg.snippet || '';
@@ -188,6 +190,7 @@ async function fetchUnreadEmails(days = 7) {
         gmailThreadId: msg.threadId,
         fromName,
         fromEmail,
+        ccEmails,
         subject,
         body,
         snippet: msg.snippet || '',

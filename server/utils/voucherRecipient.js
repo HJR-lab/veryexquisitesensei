@@ -13,6 +13,7 @@
  *   - if nobody has that email, a new student account is created for them;
  *   - "it's for me" assigns the voucher to the buyer.
  *
+ * It runs twice a day, at 8am and 8pm Singapore time (runVoucherReplySweep).
  * Nothing here sends email. The reply still goes through normal inbox triage
  * so the studio can answer the buyer and recipient.
  */
@@ -247,7 +248,55 @@ async function processVoucherReply(client, { fromEmail, fromName, ccEmails = [],
   return { status: 'assigned', voucherId: voucher.id, forSelf: false, ...result };
 }
 
+/**
+ * Twice-daily check: for every pending voucher with no recipient, look for the
+ * buyer's reply in Gmail (read or unread) and assign the recipient from it.
+ *
+ * `search(query)` returns parsed Gmail messages (gmailClient.searchEmails).
+ */
+async function runVoucherReplySweep(client, search) {
+  const { data: vouchers, error } = await client
+    .from('vouchers')
+    .select('id, purchaser_email')
+    .eq('status', 'pending')
+    .is('recipient_customer_id', null)
+    .not('purchaser_email', 'is', null);
+  if (error) throw error;
+
+  const results = [];
+  const seen = new Set();
+  for (const v of vouchers || []) {
+    const buyer = String(v.purchaser_email || '').trim().toLowerCase();
+    if (!buyer || seen.has(buyer)) continue;
+    seen.add(buyer);
+
+    const messages = await search(`from:${buyer} subject:"Gift Voucher Purchase" newer_than:365d`);
+    // Oldest reply first; stop once one of them names the recipient.
+    const ordered = [...(messages || [])].sort((a, b) => String(a.receivedAt).localeCompare(String(b.receivedAt)));
+    let last = null;
+    for (const m of ordered) {
+      const r = await processVoucherReply(client, {
+        fromEmail: m.fromEmail, fromName: m.fromName, ccEmails: m.ccEmails || [], subject: m.subject, body: m.body,
+      });
+      if (!r) continue;
+      last = r;
+      if (r.status === 'assigned') break;
+    }
+    if (last) results.push(last);
+  }
+
+  for (const r of results) {
+    if (r.status === 'assigned') {
+      console.log(`[VoucherSweep] Voucher ${r.voucherId} -> ${r.customer.email} (customer ${r.customer.id}, ${r.isNewCustomer ? 'new' : 'existing'} student)`);
+    } else {
+      console.log(`[VoucherSweep] Voucher ${r.voucherId} needs review: ${r.reason}`);
+    }
+  }
+  return results;
+}
+
 module.exports = {
+  runVoucherReplySweep,
   parseVoucherReply,
   stripQuoted,
   assignVoucherRecipient,

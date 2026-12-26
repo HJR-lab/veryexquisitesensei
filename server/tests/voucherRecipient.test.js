@@ -2,7 +2,7 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert');
-const { parseVoucherReply, processVoucherReply } = require('../utils/voucherRecipient');
+const { parseVoucherReply, processVoucherReply, runVoucherReplySweep } = require('../utils/voucherRecipient');
 
 // Sarah's real reply shape (order #2854): recipient in the body and in Cc,
 // Outlook footer, then the quoted original.
@@ -58,6 +58,7 @@ function makeClient({ vouchers = [], customers = [] }) {
     ilike(c, v) { const pat = v.replace(/\\(.)/g, '$1').toLowerCase(); this.f.push(r => String(r[c] || '').toLowerCase() === pat); return this; }
     eq(c, v) { this.f.push(r => String(r[c]) === String(v)); return this; }
     is(c, v) { this.f.push(r => (r[c] ?? null) === v); return this; }
+    not(c, op, v) { this.f.push(r => (r[c] ?? null) !== v); return this; }
     order() { return this; }
     limit() { return this; }
     insert(row) { this.op = 'insert'; this.row = row; return this; }
@@ -132,4 +133,31 @@ test('already-assigned voucher is not overwritten', async () => {
   const r = await processVoucherReply(client, { fromEmail: 'sthl@live.com', subject: 'Re: VES — Your Gift Voucher Purchase', body: 'for x@y.com' });
   assert.strictEqual(r, null);
   assert.strictEqual(v.recipient_customer_id, 1);
+});
+
+test('twice-daily sweep finds the buyer\'s reply in Gmail, even if already read, and assigns it', async () => {
+  const client = makeClient({
+    vouchers: [PENDING(), { id: 5, purchaser_email: 'quiet@x.com', status: 'pending', recipient_customer_id: null }],
+    customers: [{ id: 3522, first_name: 'Joanne', last_name: 'Tan', email: 'joanneodilia@outlook.com' }],
+  });
+  const queries = [];
+  const search = async (q) => {
+    queries.push(q);
+    if (!q.includes('sthl@live.com')) return [];
+    return [
+      { fromEmail: 'sthl@live.com', subject: 'Re: VES — Your Gift Voucher Purchase', body: 'Thanks, will get back to you', receivedAt: '2026-12-23T01:00:00Z' },
+      { fromEmail: 'sthl@live.com', ccEmails: ['joanneodilia@outlook.com'], subject: 'Re: VES — Your Gift Voucher Purchase', body: SARAH_BODY, receivedAt: '2026-12-25T15:02:21Z' },
+    ];
+  };
+  const results = await runVoucherReplySweep(client, search);
+  assert.strictEqual(queries.length, 2);
+  assert.strictEqual(results.length, 1);
+  assert.strictEqual(results[0].status, 'assigned');
+  assert.strictEqual(results[0].voucher.recipient_customer_id, 3522);
+
+  // Next run: nothing left to do for that voucher.
+  queries.length = 0;
+  const again = await runVoucherReplySweep(client, search);
+  assert.deepStrictEqual(again, []);
+  assert.ok(queries.every(q => !q.includes('sthl@live.com')));
 });

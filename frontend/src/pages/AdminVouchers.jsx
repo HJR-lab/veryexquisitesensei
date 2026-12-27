@@ -254,7 +254,14 @@ export default function AdminVouchers() {
 
             {/* Amount + Notes */}
             {v.amount && <div style={{ fontSize: '13px', fontWeight: 700, marginBottom: '4px' }}>${v.amount}</div>}
-            {v.notes && <div style={{ fontSize: '11px', color: MUTED, marginBottom: '8px' }}>{v.notes}</div>}
+            {v.discount_code && (
+              <div style={{ fontSize: '12px', color: INK, marginBottom: '6px' }}>
+                <span style={{ fontSize: '9px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.08em', color: MUTED, marginRight: '8px' }}>Discount code</span>
+                <span style={{ fontWeight: 700, fontFamily: 'monospace', letterSpacing: '0.04em' }}>{v.discount_code}</span>
+                <span style={{ color: MUTED }}> &middot; one use, {v.recipient_name || 'recipient'} only, courses only</span>
+              </div>
+            )}
+            {v.notes && <div style={{ fontSize: '11px', color: MUTED, marginBottom: '8px', whiteSpace: 'pre-line' }}>{v.notes}</div>}
 
             {/* Recipient section */}
             <div style={{ borderTop: `1px solid ${RULE}`, paddingTop: '8px', marginTop: '4px' }}>

@@ -7,6 +7,22 @@ const { supabase, resolveBookingEnrollment, syncStoredCredits } = require('./sup
 const { createClassesAndBookings, MINIMUM_STUDENTS_THRESHOLD } = require('./courseEnrollmentManager');
 const courseConfig = require('./courseConfig');
 const inboxProcessor = require('./inboxProcessor');
+
+async function runVoucherSweep() {
+  const { isConnected, searchEmails } = require('./gmailClient');
+  const { runVoucherReplySweep } = require('./voucherRecipient');
+  const { runVoucherDiscountSweep } = require('./voucherDiscount');
+  let replies = [];
+  if (await isConnected()) {
+    replies = await runVoucherReplySweep(supabase, searchEmails);
+  } else {
+    console.log('[VoucherSweep] Gmail not connected, skipping reply check.');
+  }
+  // Then make discount codes for vouchers that now have a recipient, and mark
+  // vouchers redeemed whose code has been used.
+  const discounts = await runVoucherDiscountSweep(supabase);
+  return { replies, discounts };
+}
 const { processCampaigns } = require('./campaignCron');
 const calendarSync = require('./calendarSync');
 const { publicBaseUrl } = require('./publicUrl');
@@ -723,6 +739,15 @@ function startAutomaticProcessing() {
     if (minute === 30) {
       notifyWaitlist24Hours().catch(console.error);
       processCampaigns().catch(console.error);
+    }
+
+    // Gift voucher replies: 8am and 8pm Singapore time, whatever the server's
+    // own timezone is.
+    const sgHour = Number(new Intl.DateTimeFormat('en-GB', { hour: '2-digit', hourCycle: 'h23', timeZone: 'Asia/Singapore' }).format(now));
+    if ((sgHour === 8 || sgHour === 20) && minute === 0) {
+      runVoucherSweep().catch(err => {
+        console.error('[VoucherSweep] Run failed:', err.message);
+      });
     }
 
     // Process inbox emails every 15 minutes

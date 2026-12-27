@@ -138,6 +138,42 @@ function extractPlainTextBody(payload) {
   return (parts.plain || stripHtml(parts.html)).trim();
 }
 
+async function fetchParsedMessage(gmail, id, opts = {}) {
+  const msgRes = await gmail.users.messages.get({ userId: 'me', id, format: 'full' });
+  const msg = msgRes.data;
+  const headers = msg.payload?.headers || [];
+  const getHeader = (name) => {
+    const h = headers.find((header) => header.name.toLowerCase() === name.toLowerCase());
+    return h ? h.value : '';
+  };
+
+  if (opts.skipBulk && getHeader('List-Unsubscribe')) return null;
+  const fromHeader = getHeader('From');
+  const { fromName, fromEmail } = parseFromHeader(fromHeader);
+  if (opts.skipBulk && /no.?reply/i.test(fromEmail)) return null;
+
+  const subject = getHeader('Subject');
+  const ccEmails = (getHeader('Cc').match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi) || [])
+    .map((e) => e.toLowerCase());
+  const messageIdHeader = getHeader('Message-ID');
+  const receivedAt = msg.internalDate ? new Date(parseInt(msg.internalDate, 10)).toISOString() : null;
+  let body = extractPlainTextBody(msg.payload) || msg.snippet || '';
+  if (body.length > 12000) body = body.slice(0, 12000);
+
+  return {
+    gmailMessageId: msg.id,
+    gmailThreadId: msg.threadId,
+    fromName,
+    fromEmail,
+    ccEmails,
+    subject,
+    body,
+    snippet: msg.snippet || '',
+    receivedAt,
+    messageIdHeader,
+  };
+}
+
 async function fetchUnreadEmails(days = 7) {
   const gmail = await getGmailClient();
   if (!gmail) return [];
@@ -164,42 +200,33 @@ async function fetchUnreadEmails(days = 7) {
   const emails = [];
   for (const { id } of messageIds) {
     try {
-      const msgRes = await gmail.users.messages.get({ userId: 'me', id, format: 'full' });
-      const msg = msgRes.data;
-      const headers = msg.payload?.headers || [];
-      const getHeader = (name) => {
-        const h = headers.find((header) => header.name.toLowerCase() === name.toLowerCase());
-        return h ? h.value : '';
-      };
-
-      if (getHeader('List-Unsubscribe')) continue;
-      const fromHeader = getHeader('From');
-      const { fromName, fromEmail } = parseFromHeader(fromHeader);
-      if (/no.?reply/i.test(fromEmail)) continue;
-
-      const subject = getHeader('Subject');
-      const messageIdHeader = getHeader('Message-ID');
-      const receivedAt = msg.internalDate ? new Date(parseInt(msg.internalDate, 10)).toISOString() : null;
-      let body = extractPlainTextBody(msg.payload) || msg.snippet || '';
-      if (body.length > 12000) body = body.slice(0, 12000);
-
-      emails.push({
-        gmailMessageId: msg.id,
-        gmailThreadId: msg.threadId,
-        fromName,
-        fromEmail,
-        subject,
-        body,
-        snippet: msg.snippet || '',
-        receivedAt,
-        messageIdHeader,
-      });
+      const parsed = await fetchParsedMessage(gmail, id, { skipBulk: true });
+      if (parsed) emails.push(parsed);
     } catch (err) {
       console.error(`[gmailClient] fetchUnreadEmails get message ${id} error:`, err.message);
     }
   }
 
   return emails;
+}
+
+// Read every message matching a Gmail search, read or unread. Used by the
+// twice-daily voucher reply check, which must still see a reply after someone
+// has opened it in Gmail.
+async function searchEmails(query, maxResults = 20) {
+  const gmail = await getGmailClient();
+  if (!gmail) return [];
+  const listRes = await gmail.users.messages.list({ userId: 'me', q: query, maxResults });
+  const out = [];
+  for (const { id } of listRes.data.messages || []) {
+    try {
+      const parsed = await fetchParsedMessage(gmail, id);
+      if (parsed) out.push(parsed);
+    } catch (err) {
+      console.error(`[gmailClient] searchEmails get message ${id} error:`, err.message);
+    }
+  }
+  return out;
 }
 
 async function markMessageHandled(messageId) {
@@ -259,6 +286,7 @@ module.exports = {
   getGmailEnvStatus,
   getGmailClient,
   fetchUnreadEmails,
+  searchEmails,
   sendReply,
   markMessageHandled,
   isConnected,

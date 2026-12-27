@@ -8025,6 +8025,12 @@ app.get('/api/admin/vouchers/stats', authenticateToken, requireAdmin, asyncHandl
   });
 }));
 
+// Does the app's Shopify token allow making voucher discount codes?
+app.get('/api/admin/vouchers/shopify-access', authenticateToken, requireAdmin, asyncHandler(async (req, res) => {
+  const { getShopifyAccessScopes } = require('../utils/voucherDiscount');
+  res.json(await getShopifyAccessScopes());
+}));
+
 // List all vouchers with purchaser/recipient info
 app.get('/api/admin/vouchers', authenticateToken, requireAdmin, asyncHandler(async (req, res) => {
   const { data, error } = await supabaseDb.supabase
@@ -8126,48 +8132,27 @@ app.post('/api/admin/vouchers/:id/assign-recipient', authenticateToken, requireA
     return res.status(400).json({ error: 'Email is required' });
   }
 
-  const normalizedEmail = email.toLowerCase().trim();
+  const { assignVoucherRecipient } = require('../utils/voucherRecipient');
+  let { voucher, customer } = await assignVoucherRecipient(supabaseDb.supabase, {
+    voucherId: id, firstName: first_name, lastName: last_name, email, phone,
+  });
 
-  // Look up or create customer
-  let { data: customer } = await supabaseDb.supabase
-    .from('customers')
-    .select('id')
-    .eq('email', normalizedEmail)
-    .single();
-
-  if (!customer) {
-    const { data: newCustomer, error: createErr } = await supabaseDb.supabase
-      .from('customers')
-      .insert({
-        first_name,
-        last_name,
-        email: normalizedEmail,
-        customer_type: 'student',
-        shopify_customer_id: `VOUCHER-${Date.now()}`,
-        updated_at: new Date().toISOString()
-      })
-      .select()
-      .single();
-
-    if (createErr) throw createErr;
-    customer = newCustomer;
+  // Make the recipient's one-time course discount code straight away. If
+  // Shopify refuses (e.g. missing discount scopes), the twice-daily voucher
+  // job tries again; the recipient is saved either way.
+  let discount = null;
+  try {
+    const { createVoucherDiscount } = require('../utils/voucherDiscount');
+    discount = await createVoucherDiscount(supabaseDb.supabase, voucher);
+    if (discount.status === 'created') {
+      voucher = { ...voucher, discount_code: discount.code, shopify_discount_id: discount.discountId };
+    }
+  } catch (err) {
+    console.error(`[Voucher] Discount code for voucher ${id} failed:`, err.message);
+    discount = { status: 'failed', reason: err.message };
   }
 
-  // Update voucher with recipient info
-  const { data: voucher, error } = await supabaseDb.supabase
-    .from('vouchers')
-    .update({
-      recipient_customer_id: customer.id,
-      recipient_name: `${first_name} ${last_name}`.trim(),
-      recipient_email: normalizedEmail,
-      recipient_phone: phone || null
-    })
-    .eq('id', id)
-    .select()
-    .single();
-
-  if (error) throw error;
-  res.json({ voucher, customer });
+  res.json({ voucher, customer, discount });
 }));
 
 // Get active WT courses (with future class dates) for voucher enrollment dropdown

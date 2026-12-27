@@ -3,7 +3,7 @@
  * Handles automatic class instance and booking creation when 4+ students purchase the same course
  */
 
-const { parseCourseInfo, generateCohortId, createClassInstances: generateClassInstanceObjects } = require('./courseScheduler');
+const { parseCourseInfo, generateCohortId, storedExcludeDates, createClassInstances: generateClassInstanceObjects } = require('./courseScheduler');
 const {
   supabase,
   createCourseEnrollment,
@@ -892,7 +892,11 @@ async function createClassesAndBookings(cohortEnrollments, classStatus = 'active
       numberOfWeeks: firstEnrollment.total_weeks || firstEnrollment.number_of_weeks,
       classTime: firstEnrollment.class_time,
       instructor: firstEnrollment.instructor,
-      room: firstEnrollment.room
+      room: firstEnrollment.room,
+      // The enrollment row keeps no "NO CLASS" weeks, so read them back from the
+      // stored variant title. Without this a holiday week became a class and the
+      // course lost its real last week (WT1601AM_DL7 got 6 Feb, not 6 Mar).
+      excludeDates: storedExcludeDates(firstEnrollment)
     };
 
     // Get appropriate instructor for this course type and schedule
